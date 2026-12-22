@@ -84,12 +84,4 @@ jobs:
             adb install dist/Guvenli-Erisim.apk
             adb shell am start -W -n tr.olgun.guvenlierisim/.MainActivity
             adb shell pidof tr.olgun.guvenlierisim
-            if ! adb shell dpm set-device-owner tr.olgun.guvenlierisim/.ParentAdmin; then
-              echo "::warning::Device Owner enrollment rejected on emulator; managed policy test not performed."
-              exit 0
-            fi
-            adb shell dpm list-owners
-            adb shell am force-stop tr.olgun.guvenlierisim
-            adb shell am start -W -n tr.olgun.guvenlierisim/.MainActivity
-            adb shell pidof tr.olgun.guvenlierisim
             python3 scripts/emulator_smoke.py

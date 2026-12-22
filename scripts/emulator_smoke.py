@@ -65,4 +65,15 @@ def test():
     out=adb("uninstall",APP,check=False)
     print("Removal protection result:",out.strip(),flush=True)
     assert "Success" not in out and ("FAILURE" in out.upper() or "Failure" in out), "Management package was unexpectedly removable"
-if __name__=="__main__": test()
+if __name__=="__main__":
+    # A separate Python process avoids the emulator action's per-line shell execution.
+    result=subprocess.run(["adb","shell","dpm","set-device-owner",APP+"/.ParentAdmin"],text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
+    print(result.stdout,flush=True)
+    owners=shell("dpm","list-owners")
+    print(owners,flush=True)
+    if result.returncode != 0 or APP not in owners:
+        raise RuntimeError("Device Owner enrollment failed; managed policy not verified")
+    shell("am","force-stop",APP)
+    shell("am","start","-W","-n",APP+"/.MainActivity")
+    test()
+
