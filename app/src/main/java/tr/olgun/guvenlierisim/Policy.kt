@@ -6,7 +6,6 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.app.role.RoleManager
 import android.telecom.TelecomManager
 
 class ParentAdmin : DeviceAdminReceiver()
@@ -34,7 +33,7 @@ internal class Policy(private val ctx: Context) {
         }
     }
     fun suspendPackage(pkg: String, block: Boolean): Boolean {
-        if (!owner) return true
+        if (!owner) return false
         if (block && pkg in excluded()) return false
         return runCatching { dpm.setPackagesSuspended(admin, arrayOf(pkg), block).isEmpty() }.getOrDefault(false)
     }

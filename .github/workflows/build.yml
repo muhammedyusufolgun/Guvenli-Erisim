@@ -44,6 +44,10 @@ jobs:
           "$APK_TOOLS/apksigner" sign --ks "$KEYSTORE" --ks-key-alias guvenli --ks-pass env:KEYSTORE_PASS --key-pass env:KEYSTORE_PASS --v2-signing-enabled true --v3-signing-enabled true --out dist/Guvenli-Erisim.apk "$RUNNER_TEMP/guvenli-aligned.apk"
           "$APK_TOOLS/apksigner" verify --verbose --print-certs dist/Guvenli-Erisim.apk
           "$APK_TOOLS/zipalign" -c -P 16 4 dist/Guvenli-Erisim.apk
+          "$APK_TOOLS/aapt" dump xmltree dist/Guvenli-Erisim.apk AndroidManifest.xml > "$RUNNER_TEMP/apk-manifest.txt"
+          if grep -E 'BIND_ACCESSIBILITY_SERVICE|SYSTEM_ALERT_WINDOW|PACKAGE_USAGE_STATS|READ_SMS|RECEIVE_SMS|READ_CONTACTS' "$RUNNER_TEMP/apk-manifest.txt"; then
+            echo "Unexpected sensitive capability in release APK"; exit 1
+          fi
           "$APK_TOOLS/aapt" dump badging dist/Guvenli-Erisim.apk | sed -n '1,20p'
           (cd dist && sha256sum Guvenli-Erisim.apk > SHA256SUMS.txt)
           cat dist/SHA256SUMS.txt
@@ -55,7 +59,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "v1.2-${GITHUB_RUN_NUMBER}" dist/Guvenli-Erisim.apk dist/SHA256SUMS.txt --title "Güvenli Erişim v1.2" --notes "Android 10+; release APK, v2/v3 imza doğrulandı. Önceki farklı imzalı sürümün üzerine yüklenemez. Fiziksel cihaz testi gerekir."
+          gh release create "v1.3-${GITHUB_RUN_NUMBER}" dist/Guvenli-Erisim.apk dist/SHA256SUMS.txt --title "Güvenli Erişim v1.3" --notes "Android 10+; release APK, v3 imza doğrulandı; erişilebilirlik servisi yoktur. Önceki farklı imzalı sürümün üzerine yüklenemez. Fiziksel cihaz testi gerekir."
   smoke-install:
     needs: build
     runs-on: ubuntu-latest
@@ -77,5 +81,10 @@ jobs:
           disable-animations: true
           script: |
             adb install dist/Guvenli-Erisim.apk
+            adb shell am start -W -n tr.olgun.guvenlierisim/.MainActivity
+            adb shell pidof tr.olgun.guvenlierisim
+            adb shell dpm set-device-owner tr.olgun.guvenlierisim/.ParentAdmin
+            adb shell dpm list-owners
+            adb shell am force-stop tr.olgun.guvenlierisim
             adb shell am start -W -n tr.olgun.guvenlierisim/.MainActivity
             adb shell pidof tr.olgun.guvenlierisim

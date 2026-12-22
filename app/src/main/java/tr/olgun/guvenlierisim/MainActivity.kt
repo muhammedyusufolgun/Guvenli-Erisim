@@ -2,7 +2,6 @@ package tr.olgun.guvenlierisim
 
 import android.app.Activity
 import android.app.AlertDialog
-import android.content.ComponentName
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
@@ -10,7 +9,6 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.provider.Settings
 import android.text.InputType
 import android.view.Gravity
 import android.view.MotionEvent
@@ -25,7 +23,6 @@ class MainActivity : Activity() {
     private lateinit var content: LinearLayout
     private val handler = Handler(Looper.getMainLooper())
     private var authenticated = false
-    private var blocked = false
     private var stopped = false
     private var holdReady = false
     private var holding = false
@@ -57,13 +54,11 @@ class MainActivity : Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         store = Store(this)
         policy = Policy(this)
-        blocked = intent.getBooleanExtra("blocked", false)
         render()
     }
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        blocked = intent.getBooleanExtra("blocked", false)
         authenticated = false
         dialog?.dismiss()
         render()
@@ -183,16 +178,16 @@ class MainActivity : Activity() {
                 panel()
             }
         })
-        add(text("Standart mod kaldırmayı engelleyemez. Yönetilen cihaz modunda Android politikaları kullanılır.",13,muted))
+        add(text("Standart mod sadece isteğe bağlı web filtresini destekler. Uygulama ve kaldırma kısıtlaması için Android yönetilen cihaz kurulumu gerekir.",13,muted))
     }
     private fun login() {
-        base(if(blocked) "Erişim engellendi" else "Ebeveyn girişi")
+        base("Ebeveyn girişi")
         val box=card()
         box.addView(text("Uygulama şifresini girin",16,ink,true))
         val pin=field("Şifre"); box.addView(pin); add(box)
         add(button("Yönetim panelini aç") {
             if (store.verify("app",pin.text.toString())) {
-                authenticated=true; blocked=false; panel()
+                authenticated=true; panel()
             } else { pin.text.clear(); failure("app") }
         })
         add(button("Ana ekrana dön",false) { finish() })
@@ -202,20 +197,16 @@ class MainActivity : Activity() {
         val sec=store.waitSeconds(role)
         toast(if (sec>0) "Çok fazla deneme. ${sec} saniye bekleyin." else "Şifre hatalı.")
     }
-    private fun serviceEnabled(): Boolean {
-        val name=ComponentName(this,GuardService::class.java)
-        val value=Settings.Secure.getString(contentResolver,Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
-        return value.split(':').any { ComponentName.unflattenFromString(it)==name }
-    }
     private fun panel() {
         base("Uygulama yönetimi")
         val owner=policy.owner
-        val ready=owner || serviceEnabled()
+        val failed = if(owner) store.locked.filterNot { policy.suspendPackage(it,store.enabled) } else emptyList()
+        val ready=owner && failed.isEmpty()
         val status=card()
         status.addView(text(if(owner) "Yönetilen cihaz modu" else "Standart mod",16,blue,true))
-        status.addView(text(if(!store.enabled) "Koruma pasif" else if(ready) "Koruma etkin" else "Koruma izni bekleniyor",14,if(ready&&store.enabled) Color.rgb(22,101,52) else muted))
-        status.addView(text(if(owner) "Android cihaz politikasıyla uygulamalar askıya alınır." else "Standart modda erişilebilirlik izni gerekir ve kaldırma korunmaz.",13,muted))
-        val sw=Switch(this).apply { text="Arka plan koruması"; isChecked=store.enabled }
+        status.addView(text(if(!store.enabled) "Koruma pasif" else if(ready) "Uygulama koruması etkin" else if(owner) "Bazı politikalar uygulanamadı" else "Uygulama kilidi desteklenmiyor",14,if(ready&&store.enabled) Color.rgb(22,101,52) else muted))
+        status.addView(text(if(owner) "Android cihaz politikasıyla uygulamalar askıya alınır." else "Bu modda yalnızca isteğe bağlı web alan adı filtresi çalışır. Uygulamalar açılabilir ve Güvenli Erişim kaldırılabilir. Uygulama kilidi için yönetilen cihaz gerekir.",13,muted))
+        val sw=Switch(this).apply { text="Genel koruma"; isChecked=store.enabled }
         status.addView(sw)
         sw.setOnCheckedChangeListener { _, checked ->
             if (checked == store.enabled) return@setOnCheckedChangeListener
@@ -223,7 +214,7 @@ class MainActivity : Activity() {
             val changed=mutableListOf<String>()
             var ok=true
             for(pkg in packages) {
-                if(policy.suspendPackage(pkg,checked)) changed.add(pkg) else { ok=false; break }
+                if(!owner || policy.suspendPackage(pkg,checked)) changed.add(pkg) else { ok=false; break }
             }
             if(ok) {
                 store.enabled=checked
@@ -254,14 +245,11 @@ class MainActivity : Activity() {
             if(consent!=null) startActivityForResult(consent,92) else startWeb()
         })
         add(web)
-        if(!owner && !ready) add(button("Standart koruma iznini aç",false) {
-            AlertDialog.Builder(this).setTitle("Erişilebilirlik izni")
-                .setMessage("Güvenli Erişim yalnızca ön plandaki uygulamanın paket adını işler; ekran içeriğini veya mesajları okumaz. İzin isteğe bağlıdır ve Android ayarlarından kapatılabilir.")
-                .setNegativeButton("Vazgeç",null).setPositiveButton("Ayarlara git") { _,_ -> startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }.show()
-        })
+        if(!owner) add(text("Yönetilen cihaz modu, yalnızca yetkili ebeveyn tarafından Android’in resmî cihaz yönetimi kurulumuyla etkinleştirilebilir. Hassas erişilebilirlik izni istenmez.",13,muted))
+        if(failed.isNotEmpty()) add(text("Uygulanamayan kısıtlar: "+failed.joinToString(", "),12,Color.RED))
         if(owner && !policy.protectRemoval()) add(text("Kaldırma politikası doğrulanamadı.",13,Color.RED))
         add(text("Yüklü uygulamalar",17,ink,true),4)
-        add(text("Kilitli = erişim engellenir. Açık = erişime izin verilir.",12,muted))
+        add(text(if(owner) "Seçili uygulamalar genel koruma açıkken Android tarafından askıya alınır; seçili alan adları da web filtresine alınır." else "Seçilen uygulamaların bilinen alan adları web filtresine alınır; uygulamanın kendisi engellenmez.",12,muted))
         val excluded=policy.excluded()
         val apps=packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),0)
             .distinctBy { it.activityInfo.packageName }.filter { it.activityInfo.packageName !in excluded }
@@ -274,13 +262,13 @@ class MainActivity : Activity() {
             row.addView(icon,LinearLayout.LayoutParams(dp(38),dp(38)))
             val name=vertical().apply { setPadding(dp(10),0,dp(4),0); addView(text(info.loadLabel(packageManager).toString(),15,ink,true)); addView(text(pkg,10,muted)) }
             row.addView(name,LinearLayout.LayoutParams(0,-2,1f))
-            val enabled=Switch(this).apply { isChecked=pkg in store.locked; text=if(isChecked) "Kilitli" else "Açık"; contentDescription=info.loadLabel(packageManager).toString()+" erişim kilidi" }
+            val enabled=Switch(this).apply { isChecked=pkg in store.locked; text=if(isChecked) (if(owner) "Kilitli" else "Web") else "Açık"; contentDescription=info.loadLabel(packageManager).toString()+(if(owner) " erişim kilidi" else " web alanı filtresi") }
             row.addView(enabled)
             enabled.setOnCheckedChangeListener { _, block ->
                 if (block == (pkg in store.locked)) return@setOnCheckedChangeListener
-                if (policy.suspendPackage(pkg,block&&store.enabled)) {
+                if (!owner || policy.suspendPackage(pkg,block&&store.enabled)) {
                     store.locked=if(block) store.locked+pkg else store.locked-pkg
-                    enabled.text=if(block) "Kilitli" else "Açık"
+                    enabled.text=if(block) (if(owner) "Kilitli" else "Web") else "Açık"
                 } else { toast("Android bu uygulamanın kısıtlanmasına izin vermedi."); enabled.isChecked=!block }
             }
             add(row,3)
