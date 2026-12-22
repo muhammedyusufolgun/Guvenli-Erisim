@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">Güvenli Erişim</string>
+    <string name="service_description">Ebeveynin seçtiği uygulamalar açıldığında ana ekrana döndürür ve şifre panelini gösterir. Yalnızca uygulama paket adını işler; ekran içeriğini, yazıları veya mesajları okumaz. Standart modda bu izin Android ayarlarından kapatılabilir.</string>
+    <style name="AppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#0284C7</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:statusBarColor">#F8FAFC</item>
+        <item name="android:navigationBarColor">#F8FAFC</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:windowBackground">#F8FAFC</item>
+    </style>
+</resources>
