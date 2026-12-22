@@ -106,6 +106,8 @@ class MainActivity : Activity() {
         filters = arrayOf(android.text.InputFilter.LengthFilter(64))
         setTextColor(ink); setHintTextColor(muted)
         setSaveEnabled(false)
+        importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+        imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
     }
     private fun toast(s: String) = Toast.makeText(this,s,Toast.LENGTH_LONG).show()
     private fun base(title: String) {
@@ -121,13 +123,12 @@ class MainActivity : Activity() {
         if (android.os.Build.VERSION.SDK_INT < 35) root.setOnApplyWindowInsetsListener(null)
         val header = vertical().apply {
             gravity = Gravity.CENTER
-            setPadding(dp(14),dp(11),dp(14),dp(11))
+            setPadding(dp(12),dp(4),dp(12),dp(4))
             background = GradientDrawable().apply {
-                setColor(Color.rgb(15,15,15)); cornerRadius = dp(25).toFloat()
+                setColor(Color.rgb(15,15,15)); cornerRadius = dp(16).toFloat()
             }
-            addView(text("Güvenli Erişim",19,Color.WHITE,true).apply { gravity=Gravity.CENTER })
-            addView(text("Ebeveyn Kontrol Sistemi",12,Color.rgb(203,213,225)).apply { gravity=Gravity.CENTER })
-            addView(text("OLGUN BAŞKANLIĞI",10,Color.rgb(186,230,253),true).apply { gravity=Gravity.CENTER })
+            addView(text("Güvenli Erişim",17,Color.WHITE,true).apply { gravity=Gravity.CENTER; includeFontPadding=false })
+            addView(text("Ebeveyn Kontrol Sistemi",10,Color.rgb(203,213,225)).apply { gravity=Gravity.CENTER; includeFontPadding=false })
             contentDescription = "Güvenli Erişim başlığı"
             isClickable = true
             setOnTouchListener { v, e ->
@@ -153,7 +154,7 @@ class MainActivity : Activity() {
                 }
             }
         }
-        root.addView(header,LinearLayout.LayoutParams(-1,-2).apply { setMargins(dp(12),dp(6),dp(12),dp(6)) })
+        root.addView(header,LinearLayout.LayoutParams(-1,-2).apply { setMargins(dp(12),dp(3),dp(12),dp(3)) })
         val scroll=ScrollView(this).apply { isFillViewport=true }
         content=vertical().apply { setPadding(dp(14),dp(15),dp(14),dp(15)) }
         scroll.addView(content)
@@ -224,23 +225,33 @@ class MainActivity : Activity() {
             for(pkg in packages) {
                 if(policy.suspendPackage(pkg,checked)) changed.add(pkg) else { ok=false; break }
             }
-            if(ok) store.enabled=checked
+            if(ok) {
+                store.enabled=checked
+                if(!checked) stopService(Intent(this,WebGuardService::class.java))
+                else if(store.webWanted && android.net.VpnService.prepare(this)==null) startWeb()
+            }
             else { changed.forEach { policy.suspendPackage(it,!checked) }; toast("Bazı uygulamalara politika uygulanamadı.") }
             panel()
         }
         add(status)
         val web=card()
         web.addView(text("Web adresi koruması",16,blue,true))
-        web.addView(text(if(WebGuardService.running) "Yerel DNS filtresi etkin" else "Yerel DNS filtresi kapalı",13,muted))
-        web.addView(text("Kilitli uygulamaların bilinen alan adları ve alt alanları engellenir. Şifreli DNS, önbellek ve doğrudan IP erişimi bu filtreyi aşabilir.",12,muted))
-        web.addView(button(if(WebGuardService.running) "Web filtresini kapat" else "Web filtresini aç",false) {
-            if(WebGuardService.running) {
+        web.addView(text(if(WebGuardService.running) "Yerel DNS filtresi etkin" else if(store.webWanted && !store.enabled) "Genel koruma pasif – web beklemede" else "Yerel DNS filtresi kapalı",13,muted))
+        web.addView(text("Kilitli alan adları yerelde engellenir. İzinli DNS sorguları yalnızca mevcut ağın DNS çözümleyicisine gönderilir; kayıt veya telemetri yoktur. Şifreli DNS, önbellek ve doğrudan IP erişimi filtreyi aşabilir.",12,muted))
+        web.addView(button(if(store.webWanted) "Web filtresini kapat" else "Web filtresini aç",false) {
+            if(store.webWanted) {
+                store.webWanted=false
                 stopService(Intent(this,WebGuardService::class.java))
                 toast("Web filtresi kapatıldı."); panel()
             } else {
+                if(!store.enabled) { toast("Önce genel korumayı açın."); return@button }
                 val consent=android.net.VpnService.prepare(this)
-                if(consent!=null) startActivityForResult(consent,92) else startWeb()
+                if(consent!=null) startActivityForResult(consent,92) else { store.webWanted=true; startWeb() }
             }
+        })
+        if(store.webWanted && store.enabled && !WebGuardService.running) web.addView(button("Web filtresini yeniden başlat",false) {
+            val consent=android.net.VpnService.prepare(this)
+            if(consent!=null) startActivityForResult(consent,92) else startWeb()
         })
         add(web)
         if(!owner && !ready) add(button("Standart koruma iznini aç",false) {
@@ -299,10 +310,13 @@ class MainActivity : Activity() {
     @Deprecated("Legacy activity result")
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?) {
         super.onActivityResult(requestCode,resultCode,data)
-        if(requestCode==92 && resultCode==RESULT_OK) startWeb()
+        if(requestCode==92 && resultCode==RESULT_OK && store.enabled) { store.webWanted=true; startWeb() }
     }
     private fun startWeb() {
-        startForegroundService(Intent(this,WebGuardService::class.java))
+        if(!store.enabled || !store.webWanted) return
+        if(runCatching { startForegroundService(Intent(this,WebGuardService::class.java)) }.isFailure) {
+            toast("Web filtresi başlatılamadı."); return
+        }
         toast("Web filtresi başlatılıyor.")
         handler.postDelayed({ if(!isFinishing && authenticated) panel() },700)
     }
@@ -346,7 +360,7 @@ class MainActivity : Activity() {
             .setNegativeButton("Vazgeç",null).setPositiveButton("Yönetimi bırak") { _,_ ->
                 if(policy.release(store.locked)) {
                     stopService(Intent(this,WebGuardService::class.java))
-                    store.enabled=false; store.locked=emptySet()
+                    store.webWanted=false; store.enabled=false; store.locked=emptySet()
                     authenticated=false; login()
                     toast("Koruma kaldırıldı. Android ayarlarından uygulamayı kaldırabilirsiniz.")
                 } else toast("Yönetim kaldırılamadı. Cihaz politikası durumunu kontrol edin.")

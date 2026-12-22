@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
+import android.content.SharedPreferences
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.VpnService
@@ -25,6 +26,11 @@ class WebGuardService : VpnService() {
     @Volatile private var tun:ParcelFileDescriptor?=null
     private var worker:Thread?=null
     private lateinit var store:Store
+    @Volatile private var roots:Set<String> = emptySet()
+    private val changed = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if(key==null || key=="locked" || key=="enabled" || key.startsWith("domains:")) roots=Domains.roots(store)
+        if(!store.enabled || !store.webWanted) stopSelf()
+    }
     override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int {
         val nm=getSystemService(NotificationManager::class.java)
         nm?.createNotificationChannel(NotificationChannel("dns_guard","Web koruması",NotificationManager.IMPORTANCE_LOW))
@@ -33,7 +39,11 @@ class WebGuardService : VpnService() {
             .setSmallIcon(R.drawable.ic_shield).setContentTitle("Güvenli Erişim – web filtresi")
             .setContentText("Yerel DNS alan adı denetimi").setContentIntent(pending).setOngoing(true).build())
         if(worker?.isAlive==true) return START_STICKY
+        if(::store.isInitialized) store.unobserve(changed)
         store=Store(this)
+        if(!store.ready || !store.enabled || !store.webWanted) { stopSelf(); return START_NOT_STICKY }
+        roots=Domains.roots(store)
+        store.observe(changed)
         val fd=runCatching {
             Builder().setSession("Güvenli Erişim DNS")
                 .addAddress("10.87.0.1",32).addDnsServer("10.87.0.2")
@@ -48,6 +58,7 @@ class WebGuardService : VpnService() {
     override fun onRevoke() { stopSelf(); super.onRevoke() }
     override fun onDestroy() {
         running=false
+        if(::store.isInitialized) store.unobserve(changed)
         runCatching { tun?.close() }; tun=null
         worker?.interrupt(); worker=null
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -64,15 +75,20 @@ class WebGuardService : VpnService() {
             while(running && tun===fd && !Thread.currentThread().isInterrupted) {
                 val n=input.read(buffer)
                 if(n<=0) break
-                if(n<28 || (u(buffer[0]) ushr 4) != 4 || u(buffer[9])!=17) continue
+                if(n<28 || (u(buffer[0]) ushr 4) != 4 || u(buffer[9])!=17 || (u16(buffer,6) and 0x3fff)!=0) continue
                 val ihl=(u(buffer[0]) and 15)*4
                 if(ihl<20 || n<ihl+8 || u16(buffer,ihl+2)!=53) continue
                 val dnsSize=u16(buffer,ihl+4)-8
                 if(dnsSize<12 || ihl+8+dnsSize>n) continue
                 val q=buffer.copyOfRange(ihl+8,ihl+8+dnsSize)
                 val parsed=question(q) ?: continue
-                val reply=if(Domains.blocked(store,parsed.first)) errorReply(q,parsed.second,3)
-                    else forward(q) ?: errorReply(q,parsed.second,2)
+                // Do not forward blocked domains or optional EDNS metadata (e.g. client subnet).
+                val reply=if(Domains.blocked(roots,parsed.first)) errorReply(q,parsed.second,3)
+                    else {
+                        val plain=q.copyOf(parsed.second)
+                        for(i in 6..11) plain[i]=0
+                        forward(plain) ?: errorReply(q,parsed.second,2)
+                    }
                 if(reply.size+28>4096) continue
                 val packet=ByteArray(reply.size+28)
                 packet[0]=0x45; put16(packet,2,packet.size); packet[8]=64; packet[9]=17

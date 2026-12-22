@@ -13,6 +13,11 @@ internal class Store(context: Context) {
     var enabled: Boolean
         get() = p.getBoolean("enabled", true)
         set(value) { p.edit().putBoolean("enabled", value).commit() }
+    var webWanted:Boolean
+        get() = p.getBoolean("web_wanted",false)
+        set(value) { p.edit().putBoolean("web_wanted",value).apply() }
+    fun observe(listener: android.content.SharedPreferences.OnSharedPreferenceChangeListener) = p.registerOnSharedPreferenceChangeListener(listener)
+    fun unobserve(listener: android.content.SharedPreferences.OnSharedPreferenceChangeListener) = p.unregisterOnSharedPreferenceChangeListener(listener)
     var locked: Set<String>
         get() = p.getStringSet("locked", emptySet())?.toSet() ?: emptySet()
         set(value) { p.edit().putStringSet("locked", value.toSet()).commit() }

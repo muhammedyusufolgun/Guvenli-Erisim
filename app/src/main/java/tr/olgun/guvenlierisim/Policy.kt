@@ -45,7 +45,12 @@ internal class Policy(private val ctx: Context) {
     @Suppress("DEPRECATION")
     fun release(packages: Set<String>): Boolean {
         if (!owner) return true
-        if (packages.any { !suspendPackage(it, false) }) return false
+        // Removed packages no longer have a suspension to clear.
+        val present = packages.filter { pkg ->
+            try { ctx.packageManager.getPackageInfo(pkg, 0); true }
+            catch (_: PackageManager.NameNotFoundException) { false }
+        }
+        if (present.any { !suspendPackage(it, false) }) return false
         return runCatching {
             dpm.setUninstallBlocked(admin, ctx.packageName, false)
             dpm.clearDeviceOwnerApp(ctx.packageName)

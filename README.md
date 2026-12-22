@@ -1,4 +1,4 @@
-# Güvenli Erişim v1.1
+# Güvenli Erişim v1.2
 Kotlin, yerel ebeveyn denetimi. Android 10 ve üzeri hedeflenir. Harici uygulama sunucusu, analiz veya Firebase yoktur. Web filtresi yalnızca DNS sorgularını mevcut ağın DNS sunucularına iletmek için internet iznini kullanır.
 
 ## Kurulum
@@ -17,8 +17,13 @@ Cihaz yöneticisi kendiliğinden kaldırılamaz; uygulama ayrıca kendi paketine
 Sistem ayarları, ana ekranlar, varsayılan telefon ve bilinen acil durum paketleri seçilebilir listeden hariç tutulur. Zaman kotası ve fabrika sıfırlamaya karşı koruma bu sürümde yoktur.
 
 ## Derleme
-JDK 17, Android SDK 35, Gradle 8.9 ile `gradle :app:assembleDebug :app:lintDebug`. Actions test APK üretir. Debug imzası çalıştırmalar arasında farklı olabilir; kalıcı dağıtım için ayrı, güvenli bir sürüm imzalama anahtarı oluşturulmalıdır.
+JDK 17, Android SDK 35, Gradle 8.9 ile `gradle :app:assembleRelease :app:lintRelease`. Actions yayın tipi APK üretir, hizalar, imzalar ve doğrular; ayrıca emülatörde temiz kurulum dener.
 Fiziksel cihazda standart ve yönetilen mod, yeniden başlatma, acil arama, ekran döndürme ve kaldırma akışı test edilmelidir.
 
 ## Web koruması
 Panelden Web filtresini açın ve Android VPN izin ekranını onaylayın. Bilinen sosyal uygulamalara ilişkin kök alanlar otomatik atanır; her uygulamanın Web alanları düğmesiyle ek kök alanlar girilir. Kilit açık ve genel koruma aktifken kök ve alt alanlar DNS düzeyinde engellenir. URL yolunun tamamı kapsanır (örn. youtube.com/shorts). Başka VPN ile aynı anda çalışmaz; cihazın mevcut DNS sunucularına izinli sorgular iletilir, geçmiş tutulmaz, HTTPS çözülmez. Android özel DNS, tarayıcı içi DoH, doğrudan IP, DNS önbelleği, alternatif alan adları ve proxy erişimi engeli aşabilir. Bu sürüm DNS temellidir, tüm tarayıcılarda koşulsuz engel veya VPN kilitlemesi garantisi vermez. Güçlü koruma için yönetilen cihazda onaylı tarayıcı, DNS ayarları ve alternatif tarayıcı/proxy kısıtları ayrı planlanmalıdır. Standart modda VPN kullanıcı tarafından kapatılabilir. Fiziksel cihazda web erişimi ve bağlantı değişimleri test edilmelidir.
+
+## v1.2 kurulum ve güvenlik
+Yayın tipi (debuggable olmayan) APK, Android v2/v3 imzası ve zipalignment kontrolüyle üretilir. Daha önce farklı anahtarla imzalanmış sürüm varsa Android güncellemeyi reddeder. Eski cihaz yönetimi varsa önce uygulamanın yönetici şifresiyle güvenli kaldırma yolunu izleyin, sonra eski uygulamayı kaldırın; ayarlar silinir. Bu işlem yapılmadan farklı imzalı yeni APK yüklenemez. Kurulum Android güvenlik politikaları ve üretici ayarlarına tabidir.
+Kalıcı yayın imzası için repo sahibi güvenli biçimde `GUVENLI_KEYSTORE_BASE64` (PKCS12, alias guvenli) ve `GUVENLI_KEYSTORE_PASSWORD` GitHub Actions secret'larını yapılandırmalıdır. Anahtar hiçbir zaman kaynak kod veya herkese açık artifact olarak paylaşılmaz. Secret yoksa iş akışı tek kullanımlık RSA yayın anahtarıyla imzalar; sonraki APK için yeniden temiz kurulum gerekebilir.
+Erişilebilirlik servisi sadece kilitlenmiş uygulamaların paket olaylarını dinler. DNS filtresi genel koruma pasifken durdurulur; tekrar etkinleştirme sırasında istenmişse yeniden başlatılır. İzinli DNS sorgularının isteğe bağlı EDNS verileri kaldırılır; engelli sorgular iletilmez. Engelleme yerelde yapılır, geçmiş kaydı veya analiz SDK'sı yoktur. Normal DNS çözümlemesi mevcut ağın DNS sunucusuna sorgu gönderir; mutlak ağ izolasyonu değildir. Bulut yedeği ve cihaz aktarımı kapalıdır. Ekran görüntüsü ve şifre alanlarında otomatik doldurma devre dışıdır.

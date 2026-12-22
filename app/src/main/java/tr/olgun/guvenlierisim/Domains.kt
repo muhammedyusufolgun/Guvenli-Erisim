@@ -29,10 +29,10 @@ internal object Domains {
     )
     fun automatic(pkg:String): Set<String> = map[pkg] ?: emptySet()
     fun forPackage(store:Store,pkg:String):Set<String> = automatic(pkg)+store.customDomains(pkg)
-    fun blocked(store:Store,name:String):Boolean {
-        if(!store.ready || !store.enabled) return false
-        val host=normalize(name) ?: return false
-        return store.locked.any { pkg -> forPackage(store,pkg).any { host==it || host.endsWith(".$it") } }
+    fun roots(store:Store):Set<String> = if(store.ready && store.enabled) store.locked.flatMap { forPackage(store,it) }.toSet() else emptySet()
+    fun blocked(roots:Set<String>,name:String):Boolean {
+        val host=name.trimEnd('.').lowercase(java.util.Locale.ROOT)
+        return roots.any { host==it || host.endsWith(".$it") }
     }
     fun normalize(raw:String):String? = runCatching {
         val value=raw.trim()
