@@ -4,6 +4,9 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.pdf.PdfDocument
+import android.net.Uri
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
@@ -26,6 +29,11 @@ class MainActivity : Activity() {
     private var holdReady = false
     private var holding = false
     private var dialog: AlertDialog? = null
+    // Plaintext recovery code is held only in memory while this explicit export flow is active.
+    private var pendingRecoveryCode: String? = null
+    private var recoveryExternal = false
+    private val shareRequest = 701
+    private val pdfRequest = 702
     private val blue = Color.rgb(2,132,199)
     private val ink = Color.rgb(30,41,59)
     private val muted = Color.rgb(100,116,139)
@@ -59,6 +67,8 @@ class MainActivity : Activity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        pendingRecoveryCode = null
+        recoveryExternal = false
         authenticated = false
         dialog?.dismiss()
         render()
@@ -66,13 +76,20 @@ class MainActivity : Activity() {
     override fun onStop() {
         cancelHold()
         dialog?.dismiss()
+        if (!recoveryExternal) pendingRecoveryCode = null
         authenticated = false
         stopped = true
         super.onStop()
     }
     override fun onResume() {
         super.onResume()
-        if (stopped) { stopped = false; render() }
+        if (stopped) {
+            stopped = false
+            if (policy.owner) policy.protectRemoval()
+            render()
+        }
+        if (!recoveryExternal && pendingRecoveryCode != null && dialog?.isShowing != true)
+            pendingRecoveryCode?.let { showRecoveryCode(it) }
     }
     private fun dp(n: Int) = (n * resources.displayMetrics.density + .5f).toInt()
     private fun bg(color: Int, stroke: Int? = null) = GradientDrawable().apply {
@@ -185,7 +202,7 @@ class MainActivity : Activity() {
                 store.newRecoveryCode()?.let { showRecoveryCode(it) }
             }
         })
-        if(!policy.owner) add(text("Uygulama ve kaldırma kısıtlaması için Android cihaz yönetimi yetkisi gereklidir.",13,muted))
+        if(!policy.owner) add(button("Cihaz yönetimi kurulumu",false) { enrollmentHelp() })
     }
     private fun login() {
         base("Ebeveyn girişi")
@@ -207,8 +224,15 @@ class MainActivity : Activity() {
         base("Uygulama yönetimi")
         val owner=policy.owner
         val failed=if(owner) store.locked.filterNot { policy.suspendPackage(it,true) } else emptyList()
-        if(!owner) add(text("Android cihaz yönetimi yetkisi gerekli. Yetki verilmeden uygulamalar kısıtlanamaz ve kaldırma engellenemez.",14,Color.rgb(185,28,28),true))
-        else if(!policy.protectRemoval()) add(text("Kaldırma koruması doğrulanamadı.",13,Color.RED))
+        if(!owner) {
+            val status = card()
+            status.addView(text("Cihaz yönetimi: Yetki yok",15,Color.rgb(185,28,28),true))
+            status.addView(text("Android, yetki verilene kadar uygulamaları engellemeye ve kaldırmayı önlemeye izin vermez.",13,muted))
+            status.addView(button("Cihaz yönetimi kurulumu",false) { enrollmentHelp() })
+            status.addView(button("Yetkiyi yeniden kontrol et",false) { panel() })
+            add(status)
+        } else if(!policy.protectRemoval()) add(text("Kaldırma koruması doğrulanamadı.",13,Color.RED))
+        else add(text("Cihaz yönetimi ve kaldırma koruması etkin",13,Color.rgb(21,128,61),true))
         if(failed.isNotEmpty()) add(text("Kısıtlanamayan: "+failed.joinToString(", "),12,Color.RED))
         add(text("Yüklü uygulamalar",17,ink,true),4)
         val excluded=policy.excluded()
@@ -249,11 +273,84 @@ class MainActivity : Activity() {
             add(row,5)
         }
     }
-    private fun showRecoveryCode(code:String) {
-        dialog=AlertDialog.Builder(this).setTitle("Kişisel kurtarma kodu")
-            .setMessage(code+"\n\nBu kodu çevrimdışı ve güvenli bir yerde saklayın. Kod yalnızca bu ekranda gösterilir; kullanıldığında yenilenir.")
-            .setCancelable(false).setPositiveButton("Kaydettim",null).show()
+    private fun enrollmentHelp() {
+        val message = "Bu uygulama tam cihaz yönetimi (Device Owner) gerektirir. Normal cihaz yöneticisi izni yeterli değildir.\n\n" +
+            "Yalnızca yönetmeye yetkili olduğunuz, çocuk kullanımına ayrılmış uygun cihazda kurulum yapın. Android'in geliştirme kurulumu için cihazda hesap, iş profili veya başka kullanıcı olmamalıdır. Mevcut verileri yedeklemeden cihazı sıfırlamayın.\n\n" +
+            "Bilgisayarda Android SDK Platform-Tools ve cihazda USB hata ayıklama ile bağlantı kurun. Terminalde:\n\n" +
+            "adb devices\nadb shell dpm set-device-owner tr.olgun.guvenlierisim/.ParentAdmin\nadb shell dpm list-owners\n\n" +
+            "Android yetkiyi reddederse kısıtlamalar etkinleşmez. Play Protect'i kapatmayın. İşlem tamamlanınca panele dönüp yetkiyi yeniden kontrol edin."
+        dialog = AlertDialog.Builder(this).setTitle("Android cihaz yönetimi").setMessage(message)
+            .setPositiveButton("Tamam",null).show()
     }
+    private fun showRecoveryCode(code:String) {
+        pendingRecoveryCode = code
+        val box = card()
+        box.addView(text(code,18,ink,true).apply { gravity = Gravity.CENTER; setPadding(0,dp(12),0,dp(12)) })
+        box.addView(text("Bu kod iki şifreyi de sıfırlayabilir. Yalnızca kendinize ait güvenli bir yerde saklayın. Paylaşılan metin ve PDF şifrelenmez.",14,muted))
+        box.addView(button("Paylaş (WhatsApp vb.)",false) {
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, "Güvenli Erişim – Kişisel kurtarma kodu: " + code + "\nGizli tutun.")
+            }
+            launchRecoveryExport(Intent.createChooser(send,"Kurtarma kodunu paylaş"),shareRequest)
+        })
+        box.addView(button("PDF olarak kaydet (Telefon / Drive)",false) {
+            val create = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "application/pdf"
+                putExtra(Intent.EXTRA_TITLE,"Guvenli-Erisim-Kurtarma.pdf")
+            }
+            launchRecoveryExport(create,pdfRequest)
+        })
+        val d = AlertDialog.Builder(this).setTitle("Kişisel kurtarma kodu").setView(box)
+            .setCancelable(false).setPositiveButton("Kaydettim") { _,_ -> pendingRecoveryCode = null }.create()
+        dialog = d
+        d.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        d.show()
+        d.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    }
+    @Suppress("DEPRECATION")
+    private fun launchRecoveryExport(intent: Intent, request: Int) {
+        recoveryExternal = true
+        try {
+            startActivityForResult(intent,request)
+        } catch (_: Exception) {
+            recoveryExternal = false
+            toast("Bu işlem için uygun bir uygulama bulunamadı.")
+        }
+    }
+    @Deprecated("Activity result API for platform Activity")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode,resultCode,data)
+        if (requestCode != shareRequest && requestCode != pdfRequest) return
+        recoveryExternal = false
+        if (requestCode == pdfRequest && resultCode == RESULT_OK) {
+            val uri = data?.data
+            val code = pendingRecoveryCode
+            if (uri != null && code != null) {
+                toast(if (writeRecoveryPdf(uri,code)) "Kurtarma kodu PDF olarak kaydedildi." else "PDF kaydedilemedi. Tekrar deneyin.")
+            } else toast("Kurtarma kodu oturumu sona erdi. Yönetici doğrulamasıyla yeni kod oluşturabilirsiniz.")
+        }
+    }
+    private fun writeRecoveryPdf(uri: Uri, code: String): Boolean = runCatching {
+        val doc = PdfDocument()
+        try {
+            val page = doc.startPage(PdfDocument.PageInfo.Builder(595,842,1).create())
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; textSize = 20f; typeface = Typeface.DEFAULT_BOLD }
+            page.canvas.drawText("Güvenli Erişim",40f,65f,paint)
+            paint.textSize = 15f
+            page.canvas.drawText("Kişisel kurtarma kodu",40f,110f,paint)
+            paint.textSize = 19f
+            paint.typeface = Typeface.MONOSPACE
+            page.canvas.drawText(code,40f,155f,paint)
+            paint.typeface = Typeface.DEFAULT
+            paint.textSize = 12f
+            page.canvas.drawText("Bu kod iki şifreyi de sıfırlayabilir. Gizli saklayın.",40f,205f,paint)
+            page.canvas.drawText("Kullanıldığında veya yeniden oluşturulduğunda geçersiz olur.",40f,225f,paint)
+            doc.finishPage(page)
+            requireNotNull(contentResolver.openOutputStream(uri,"w")).use { doc.writeTo(it) }
+        } finally { doc.close() }
+    }.isSuccess
     private fun recoverPasswords() {
         val code=field("Kurtarma kodu")
         val app=field("Yeni uygulama şifresi"); val app2=field("Uygulama şifresi (tekrar)")
