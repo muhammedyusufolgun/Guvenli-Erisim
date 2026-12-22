@@ -27,20 +27,30 @@ class MainActivity : Activity() {
     private var authenticated = false
     private var blocked = false
     private var stopped = false
-    private var downX = 0f
-    private var downY = 0f
-    private var longFired = false
+    private var holdReady = false
+    private var holding = false
     private var dialog: AlertDialog? = null
     private val blue = Color.rgb(2,132,199)
     private val ink = Color.rgb(30,41,59)
     private val muted = Color.rgb(100,116,139)
     private val background = Color.rgb(248,250,252)
     private val line = Color.rgb(226,232,240)
+    @Suppress("DEPRECATION")
+    private fun pulse() {
+        val vibrator = if (android.os.Build.VERSION.SDK_INT >= 31)
+            getSystemService(android.os.VibratorManager::class.java)?.defaultVibrator
+        else getSystemService(android.os.Vibrator::class.java)
+        vibrator?.vibrate(android.os.VibrationEffect.createOneShot(90, android.os.VibrationEffect.DEFAULT_AMPLITUDE))
+    }
     private val longHold = Runnable {
-        if (store.ready && !isFinishing && dialog?.isShowing != true) {
-            longFired = true
-            adminAuth()
+        if (holding && store.ready && !isFinishing && dialog?.isShowing != true) {
+            holdReady = true
+            pulse()
         }
+    }
+    private fun cancelHold() {
+        handler.removeCallbacks(longHold)
+        holding = false; holdReady = false
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -59,7 +69,7 @@ class MainActivity : Activity() {
         render()
     }
     override fun onStop() {
-        handler.removeCallbacks(longHold)
+        cancelHold()
         dialog?.dismiss()
         authenticated = false
         stopped = true
@@ -68,21 +78,6 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         if (stopped) { stopped = false; render() }
-    }
-    override fun dispatchTouchEvent(e: MotionEvent): Boolean {
-        when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                longFired = false; downX = e.x; downY = e.y
-                if (store.ready && dialog?.isShowing != true) handler.postDelayed(longHold, 15_000)
-            }
-            MotionEvent.ACTION_MOVE -> {
-                val slop = ViewConfiguration.get(this).scaledTouchSlop
-                if (kotlin.math.abs(e.x-downX) > slop || kotlin.math.abs(e.y-downY) > slop) handler.removeCallbacks(longHold)
-            }
-            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_UP -> handler.removeCallbacks(longHold)
-        }
-        if (longFired && e.actionMasked != MotionEvent.ACTION_DOWN) return true
-        return super.dispatchTouchEvent(e)
     }
     private fun dp(n: Int) = (n * resources.displayMetrics.density + .5f).toInt()
     private fun bg(color: Int, stroke: Int? = null) = GradientDrawable().apply {
@@ -116,25 +111,54 @@ class MainActivity : Activity() {
     private fun base(title: String) {
         val root = vertical().apply { setBackgroundColor(this@MainActivity.background) }
         root.setOnApplyWindowInsetsListener { v, insets ->
-            @Suppress("DEPRECATION")
-            v.setPadding(insets.systemWindowInsetLeft,insets.systemWindowInsetTop,insets.systemWindowInsetRight,insets.systemWindowInsetBottom)
+            if(android.os.Build.VERSION.SDK_INT>=30) {
+                val bars=insets.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
+                v.setPadding(bars.left,bars.top,bars.right,bars.bottom)
+            }
             insets
         }
         // Android 15 enforces edge-to-edge for target 35.
         if (android.os.Build.VERSION.SDK_INT < 35) root.setOnApplyWindowInsetsListener(null)
-        val header = LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL; setPadding(dp(14),dp(12),dp(14),dp(12)); background=bg(Color.WHITE,line)
+        val header = vertical().apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(14),dp(11),dp(14),dp(11))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(15,15,15)); cornerRadius = dp(25).toFloat()
+            }
+            addView(text("Güvenli Erişim",19,Color.WHITE,true).apply { gravity=Gravity.CENTER })
+            addView(text("Ebeveyn Kontrol Sistemi",12,Color.rgb(203,213,225)).apply { gravity=Gravity.CENTER })
+            addView(text("OLGUN BAŞKANLIĞI",10,Color.rgb(186,230,253),true).apply { gravity=Gravity.CENTER })
+            contentDescription = "Güvenli Erişim başlığı"
+            isClickable = true
+            setOnTouchListener { v, e ->
+                when(e.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        if(store.ready && dialog?.isShowing != true) {
+                            cancelHold(); holding=true; pulse(); handler.postDelayed(longHold,20_000)
+                        }
+                        true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        if(e.x<0 || e.y<0 || e.x>v.width || e.y>v.height) cancelHold()
+                        true
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        val open=holding && holdReady
+                        cancelHold()
+                        if(open) adminAuth()
+                        true
+                    }
+                    MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> { cancelHold(); true }
+                    else -> true
+                }
+            }
         }
-        header.addView(ImageView(this).apply { setImageResource(tr.olgun.guvenlierisim.R.drawable.ic_shield); contentDescription="Kalkan" }, LinearLayout.LayoutParams(dp(40),dp(40)))
-        val titles=vertical().apply { setPadding(dp(8),0,dp(8),0); addView(text("Güvenli Erişim",18,ink,true)); addView(text("Ebeveyn Kontrol Sistemi",11,muted)) }
-        header.addView(titles,LinearLayout.LayoutParams(0,-2,1f))
-        header.addView(text("OLGUN\nBAŞKANLIĞI",11,blue,true).apply { gravity=Gravity.END })
-        root.addView(header)
+        root.addView(header,LinearLayout.LayoutParams(-1,-2).apply { setMargins(dp(12),dp(6),dp(12),dp(6)) })
         val scroll=ScrollView(this).apply { isFillViewport=true }
         content=vertical().apply { setPadding(dp(14),dp(15),dp(14),dp(15)) }
         scroll.addView(content)
         root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
-        root.addView(text("Muhammed Yusuf OLGUN",12,muted).apply { gravity=Gravity.CENTER; setPadding(0,dp(8),0,dp(8)) })
+        root.addView(text("Muhammed Yusuf OLGUN",12,Color.rgb(156,163,175)).apply { gravity=Gravity.CENTER; setPadding(0,dp(8),0,dp(8)) })
         setContentView(root)
         add(text(title,22,ink,true))
     }
@@ -171,7 +195,7 @@ class MainActivity : Activity() {
             } else { pin.text.clear(); failure("app") }
         })
         add(button("Ana ekrana dön",false) { finish() })
-        add(text("Şifre değişiklikleri ve kaldırma ayarları için ekrana kesintisiz 15 saniye basın.",13,muted))
+        add(text("Şifre değişiklikleri ve kaldırma ayarları için başlığa en az 20 saniye basın. İkinci titreşimden sonra parmağınızı kaldırın.",13,muted))
     }
     private fun failure(role: String) {
         val sec=store.waitSeconds(role)
@@ -205,6 +229,20 @@ class MainActivity : Activity() {
             panel()
         }
         add(status)
+        val web=card()
+        web.addView(text("Web adresi koruması",16,blue,true))
+        web.addView(text(if(WebGuardService.running) "Yerel DNS filtresi etkin" else "Yerel DNS filtresi kapalı",13,muted))
+        web.addView(text("Kilitli uygulamaların bilinen alan adları ve alt alanları engellenir. Şifreli DNS, önbellek ve doğrudan IP erişimi bu filtreyi aşabilir.",12,muted))
+        web.addView(button(if(WebGuardService.running) "Web filtresini kapat" else "Web filtresini aç",false) {
+            if(WebGuardService.running) {
+                stopService(Intent(this,WebGuardService::class.java))
+                toast("Web filtresi kapatıldı."); panel()
+            } else {
+                val consent=android.net.VpnService.prepare(this)
+                if(consent!=null) startActivityForResult(consent,92) else startWeb()
+            }
+        })
+        add(web)
         if(!owner && !ready) add(button("Standart koruma iznini aç",false) {
             AlertDialog.Builder(this).setTitle("Erişilebilirlik izni")
                 .setMessage("Güvenli Erişim yalnızca ön plandaki uygulamanın paket adını işler; ekran içeriğini veya mesajları okumaz. İzin isteğe bağlıdır ve Android ayarlarından kapatılabilir.")
@@ -234,9 +272,39 @@ class MainActivity : Activity() {
                     enabled.text=if(block) "Kilitli" else "Açık"
                 } else { toast("Android bu uygulamanın kısıtlanmasına izin vermedi."); enabled.isChecked=!block }
             }
-            add(row,5)
+            add(row,3)
+            add(button("Web alanları: "+Domains.forPackage(store,pkg).joinToString(", ").ifEmpty { "tanımla" },false) {
+                val f=EditText(this).apply {
+                    hint="ornek.com, diger.site"
+                    setText(store.customDomains(pkg).joinToString(", "))
+                    inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+                }
+                val box=card().apply {
+                    addView(text("Otomatik: "+Domains.automatic(pkg).joinToString(", ").ifEmpty { "yok" },13,muted))
+                    addView(text("Ek kök alan adlarını virgülle ayırın.",13,muted)); addView(f)
+                }
+                val d=AlertDialog.Builder(this).setTitle("Web alan adları").setView(box).setNegativeButton("Vazgeç",null).setPositiveButton("Kaydet",null).create()
+                dialog=d
+                d.setOnShowListener { d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                    val entries=f.text.toString().split(',', ' ', '\n').filter { it.isNotBlank() }
+                    val clean=entries.mapNotNull { Domains.normalize(it) }
+                    if(clean.size!=entries.size) toast("Geçerli kök alan adı girin.")
+                    else { store.setCustomDomains(pkg,clean.toSet()); d.dismiss(); panel() }
+                } }
+                d.show()
+            },7)
         }
         add(button("Paneli kilitle",false) { authenticated=false; login() })
+    }
+    @Deprecated("Legacy activity result")
+    override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?) {
+        super.onActivityResult(requestCode,resultCode,data)
+        if(requestCode==92 && resultCode==RESULT_OK) startWeb()
+    }
+    private fun startWeb() {
+        startForegroundService(Intent(this,WebGuardService::class.java))
+        toast("Web filtresi başlatılıyor.")
+        handler.postDelayed({ if(!isFinishing && authenticated) panel() },700)
     }
     private fun adminAuth() {
         val pin=field("Yönetici şifresi")
@@ -277,6 +345,7 @@ class MainActivity : Activity() {
             .setMessage("Tüm uygulama kilitleri kaldırılacak. Yönetilen cihazsa cihaz sahipliği sonlandırılacak. Ardından Android ayarlarından uygulamayı kaldırabilirsiniz.")
             .setNegativeButton("Vazgeç",null).setPositiveButton("Yönetimi bırak") { _,_ ->
                 if(policy.release(store.locked)) {
+                    stopService(Intent(this,WebGuardService::class.java))
                     store.enabled=false; store.locked=emptySet()
                     authenticated=false; login()
                     toast("Koruma kaldırıldı. Android ayarlarından uygulamayı kaldırabilirsiniz.")

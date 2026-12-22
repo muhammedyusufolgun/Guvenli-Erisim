@@ -16,6 +16,8 @@ internal class Store(context: Context) {
     var locked: Set<String>
         get() = p.getStringSet("locked", emptySet())?.toSet() ?: emptySet()
         set(value) { p.edit().putStringSet("locked", value.toSet()).commit() }
+    fun customDomains(pkg:String):Set<String> = p.getStringSet("domains:$pkg",emptySet())?.toSet() ?: emptySet()
+    fun setCustomDomains(pkg:String,domains:Set<String>) { p.edit().putStringSet("domains:$pkg",domains).apply() }
     private fun derive(password: String, salt: ByteArray): ByteArray {
         val spec = PBEKeySpec(password.toCharArray(), salt, 150_000, 256)
         return try { SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded }
