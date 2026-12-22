@@ -45,7 +45,7 @@ jobs:
           "$APK_TOOLS/apksigner" verify --verbose --print-certs dist/Guvenli-Erisim.apk
           "$APK_TOOLS/zipalign" -c -P 16 4 dist/Guvenli-Erisim.apk
           "$APK_TOOLS/aapt" dump xmltree dist/Guvenli-Erisim.apk AndroidManifest.xml > "$RUNNER_TEMP/apk-manifest.txt"
-          if grep -E 'BIND_ACCESSIBILITY_SERVICE|SYSTEM_ALERT_WINDOW|PACKAGE_USAGE_STATS|READ_SMS|RECEIVE_SMS|READ_CONTACTS' "$RUNNER_TEMP/apk-manifest.txt"; then
+          if grep -E 'BIND_ACCESSIBILITY_SERVICE|BIND_VPN_SERVICE|android.permission.INTERNET|SYSTEM_ALERT_WINDOW|PACKAGE_USAGE_STATS|READ_SMS|RECEIVE_SMS|READ_CONTACTS' "$RUNNER_TEMP/apk-manifest.txt"; then
             echo "Unexpected sensitive capability in release APK"; exit 1
           fi
           "$APK_TOOLS/aapt" dump badging dist/Guvenli-Erisim.apk | sed -n '1,20p'
@@ -59,11 +59,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "v1.3-${GITHUB_RUN_NUMBER}" dist/Guvenli-Erisim.apk dist/SHA256SUMS.txt --title "Güvenli Erişim v1.3" --notes "Android 10+; release APK, v3 imza doğrulandı; erişilebilirlik servisi yoktur. Önceki farklı imzalı sürümün üzerine yüklenemez. Fiziksel cihaz testi gerekir."
+          gh release create "v1.4-${GITHUB_RUN_NUMBER}" dist/Guvenli-Erisim.apk dist/SHA256SUMS.txt --title "Güvenli Erişim v1.4" --notes "Android 10+; release APK, v3 imza doğrulandı; internet, VPN ve erişilebilirlik servisi yoktur. Önceki farklı imzalı sürümün üzerine yüklenemez. Fiziksel cihaz testi gerekir."
   smoke-install:
     needs: build
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: Guvenli-Erisim
@@ -88,3 +89,4 @@ jobs:
             adb shell am force-stop tr.olgun.guvenlierisim
             adb shell am start -W -n tr.olgun.guvenlierisim/.MainActivity
             adb shell pidof tr.olgun.guvenlierisim
+            python3 scripts/emulator_smoke.py

@@ -13,7 +13,6 @@ import android.text.InputType
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
-import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.widget.*
 
@@ -54,6 +53,7 @@ class MainActivity : Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         store = Store(this)
         policy = Policy(this)
+        if(policy.owner) policy.protectRemoval()
         render()
     }
     override fun onNewIntent(intent: Intent) {
@@ -150,6 +150,12 @@ class MainActivity : Activity() {
             }
         }
         root.addView(header,LinearLayout.LayoutParams(-1,-2).apply { setMargins(dp(12),dp(3),dp(12),dp(3)) })
+        if(authenticated && title=="Uygulama yönetimi") {
+            val lock=button("Paneli Kilitle") { authenticated=false; login() }.apply {
+                background=bg(Color.rgb(22,163,74)); setTextColor(Color.WHITE)
+            }
+            root.addView(lock,LinearLayout.LayoutParams(-1,dp(42)).apply { setMargins(dp(12),dp(2),dp(12),dp(3)) })
+        }
         val scroll=ScrollView(this).apply { isFillViewport=true }
         content=vertical().apply { setPadding(dp(14),dp(15),dp(14),dp(15)) }
         scroll.addView(content)
@@ -164,7 +170,7 @@ class MainActivity : Activity() {
     }
     private fun setup() {
         base("İlk kurulum")
-        add(text("İki farklı, en az 6 karakterli şifre belirleyin. Şifreler yalnızca bu cihazda saklanır. Yönetici şifresini güvenli bir yerde saklayın; otomatik kurtarma yoktur.",14,muted))
+        add(text("İki farklı, en az 6 karakterli şifre belirleyin. Şifreler yalnızca bu cihazda saklanır. Kurulum sonunda kişisel kurtarma kodu oluşturulur.",14,muted))
         val a=field("Uygulama şifresi"); val b=field("Uygulama şifresi (tekrar)")
         val c=field("Kaldırma / yönetici şifresi"); val d=field("Yönetici şifresi (tekrar)")
         val box=card(); listOf(a,b,c,d).forEach { box.addView(it) }; add(box)
@@ -176,9 +182,10 @@ class MainActivity : Activity() {
                 authenticated=true
                 if(policy.owner) policy.protectRemoval()
                 panel()
+                store.newRecoveryCode()?.let { showRecoveryCode(it) }
             }
         })
-        add(text("Standart mod sadece isteğe bağlı web filtresini destekler. Uygulama ve kaldırma kısıtlaması için Android yönetilen cihaz kurulumu gerekir.",13,muted))
+        if(!policy.owner) add(text("Uygulama ve kaldırma kısıtlaması için Android cihaz yönetimi yetkisi gereklidir.",13,muted))
     }
     private fun login() {
         base("Ebeveyn girişi")
@@ -191,7 +198,6 @@ class MainActivity : Activity() {
             } else { pin.text.clear(); failure("app") }
         })
         add(button("Ana ekrana dön",false) { finish() })
-        add(text("Şifre değişiklikleri ve kaldırma ayarları için başlığa en az 20 saniye basın. İkinci titreşimden sonra parmağınızı kaldırın.",13,muted))
     }
     private fun failure(role: String) {
         val sec=store.waitSeconds(role)
@@ -200,119 +206,80 @@ class MainActivity : Activity() {
     private fun panel() {
         base("Uygulama yönetimi")
         val owner=policy.owner
-        val failed = if(owner) store.locked.filterNot { policy.suspendPackage(it,store.enabled) } else emptyList()
-        val ready=owner && failed.isEmpty()
-        val status=card()
-        status.addView(text(if(owner) "Yönetilen cihaz modu" else "Standart mod",16,blue,true))
-        status.addView(text(if(!store.enabled) "Koruma pasif" else if(ready) "Uygulama koruması etkin" else if(owner) "Bazı politikalar uygulanamadı" else "Uygulama kilidi desteklenmiyor",14,if(ready&&store.enabled) Color.rgb(22,101,52) else muted))
-        status.addView(text(if(owner) "Android cihaz politikasıyla uygulamalar askıya alınır." else "Bu modda yalnızca isteğe bağlı web alan adı filtresi çalışır. Uygulamalar açılabilir ve Güvenli Erişim kaldırılabilir. Uygulama kilidi için yönetilen cihaz gerekir.",13,muted))
-        val sw=Switch(this).apply { text="Genel koruma"; isChecked=store.enabled }
-        status.addView(sw)
-        sw.setOnCheckedChangeListener { _, checked ->
-            if (checked == store.enabled) return@setOnCheckedChangeListener
-            val packages=store.locked
-            val changed=mutableListOf<String>()
-            var ok=true
-            for(pkg in packages) {
-                if(!owner || policy.suspendPackage(pkg,checked)) changed.add(pkg) else { ok=false; break }
-            }
-            if(ok) {
-                store.enabled=checked
-                if(!checked) stopService(Intent(this,WebGuardService::class.java))
-                else if(store.webWanted && android.net.VpnService.prepare(this)==null) startWeb()
-            }
-            else { changed.forEach { policy.suspendPackage(it,!checked) }; toast("Bazı uygulamalara politika uygulanamadı.") }
-            panel()
-        }
-        add(status)
-        val web=card()
-        web.addView(text("Web adresi koruması",16,blue,true))
-        web.addView(text(if(WebGuardService.running) "Yerel DNS filtresi etkin" else if(store.webWanted && !store.enabled) "Genel koruma pasif – web beklemede" else "Yerel DNS filtresi kapalı",13,muted))
-        web.addView(text("Kilitli alan adları yerelde engellenir. İzinli DNS sorguları yalnızca mevcut ağın DNS çözümleyicisine gönderilir; kayıt veya telemetri yoktur. Şifreli DNS, önbellek ve doğrudan IP erişimi filtreyi aşabilir.",12,muted))
-        web.addView(button(if(store.webWanted) "Web filtresini kapat" else "Web filtresini aç",false) {
-            if(store.webWanted) {
-                store.webWanted=false
-                stopService(Intent(this,WebGuardService::class.java))
-                toast("Web filtresi kapatıldı."); panel()
-            } else {
-                if(!store.enabled) { toast("Önce genel korumayı açın."); return@button }
-                val consent=android.net.VpnService.prepare(this)
-                if(consent!=null) startActivityForResult(consent,92) else { store.webWanted=true; startWeb() }
-            }
-        })
-        if(store.webWanted && store.enabled && !WebGuardService.running) web.addView(button("Web filtresini yeniden başlat",false) {
-            val consent=android.net.VpnService.prepare(this)
-            if(consent!=null) startActivityForResult(consent,92) else startWeb()
-        })
-        add(web)
-        if(!owner) add(text("Yönetilen cihaz modu, yalnızca yetkili ebeveyn tarafından Android’in resmî cihaz yönetimi kurulumuyla etkinleştirilebilir. Hassas erişilebilirlik izni istenmez.",13,muted))
-        if(failed.isNotEmpty()) add(text("Uygulanamayan kısıtlar: "+failed.joinToString(", "),12,Color.RED))
-        if(owner && !policy.protectRemoval()) add(text("Kaldırma politikası doğrulanamadı.",13,Color.RED))
+        val failed=if(owner) store.locked.filterNot { policy.suspendPackage(it,true) } else emptyList()
+        if(!owner) add(text("Android cihaz yönetimi yetkisi gerekli. Yetki verilmeden uygulamalar kısıtlanamaz ve kaldırma engellenemez.",14,Color.rgb(185,28,28),true))
+        else if(!policy.protectRemoval()) add(text("Kaldırma koruması doğrulanamadı.",13,Color.RED))
+        if(failed.isNotEmpty()) add(text("Kısıtlanamayan: "+failed.joinToString(", "),12,Color.RED))
         add(text("Yüklü uygulamalar",17,ink,true),4)
-        add(text(if(owner) "Seçili uygulamalar genel koruma açıkken Android tarafından askıya alınır; seçili alan adları da web filtresine alınır." else "Seçilen uygulamaların bilinen alan adları web filtresine alınır; uygulamanın kendisi engellenmez.",12,muted))
         val excluded=policy.excluded()
-        val apps=packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),0)
-            .distinctBy { it.activityInfo.packageName }.filter { it.activityInfo.packageName !in excluded }
-            .sortedBy { it.loadLabel(packageManager).toString().lowercase() }
+        val launchable=packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),0)
+            .map { it.activityInfo.packageName }.toSet()
+        // Keep suspended selections visible even if a launcher stops returning them.
+        val apps=(launchable+store.locked).filterNot { it in excluded }.mapNotNull { pkg ->
+            runCatching { packageManager.getApplicationInfo(pkg,0) }.getOrNull()
+        }.sortedBy { it.loadLabel(packageManager).toString().lowercase() }
         if(apps.isEmpty()) add(text("Listelenecek uygulama bulunamadı.",14,muted))
         for(info in apps) {
-            val pkg=info.activityInfo.packageName
+            val pkg=info.packageName
             val row=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL; background=bg(Color.WHITE,line); setPadding(dp(10),dp(8),dp(10),dp(8)) }
             val icon=ImageView(this).apply { setImageDrawable(info.loadIcon(packageManager)) }
             row.addView(icon,LinearLayout.LayoutParams(dp(38),dp(38)))
             val name=vertical().apply { setPadding(dp(10),0,dp(4),0); addView(text(info.loadLabel(packageManager).toString(),15,ink,true)); addView(text(pkg,10,muted)) }
             row.addView(name,LinearLayout.LayoutParams(0,-2,1f))
-            val enabled=Switch(this).apply { isChecked=pkg in store.locked; text=if(isChecked) (if(owner) "Kilitli" else "Web") else "Açık"; contentDescription=info.loadLabel(packageManager).toString()+(if(owner) " erişim kilidi" else " web alanı filtresi") }
-            row.addView(enabled)
-            enabled.setOnCheckedChangeListener { _, block ->
-                if (block == (pkg in store.locked)) return@setOnCheckedChangeListener
-                if (!owner || policy.suspendPackage(pkg,block&&store.enabled)) {
-                    store.locked=if(block) store.locked+pkg else store.locked-pkg
-                    enabled.text=if(block) (if(owner) "Kilitli" else "Web") else "Açık"
-                } else { toast("Android bu uygulamanın kısıtlanmasına izin vermedi."); enabled.isChecked=!block }
+            val actual=policy.suspended(pkg)
+            val toggle=Switch(this).apply {
+                isChecked=actual==true
+                isEnabled=owner && actual!=null
+                text=if(actual==true) "Kısıtlı" else "Açık"
+                contentDescription=info.loadLabel(packageManager).toString()+" erişim kısıtlaması"
             }
-            add(row,3)
-            add(button("Web alanları: "+Domains.forPackage(store,pkg).joinToString(", ").ifEmpty { "tanımla" },false) {
-                val f=EditText(this).apply {
-                    hint="ornek.com, diger.site"
-                    setText(store.customDomains(pkg).joinToString(", "))
-                    inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-                }
-                val box=card().apply {
-                    addView(text("Otomatik: "+Domains.automatic(pkg).joinToString(", ").ifEmpty { "yok" },13,muted))
-                    addView(text("Ek kök alan adlarını virgülle ayırın.",13,muted)); addView(f)
-                }
-                val d=AlertDialog.Builder(this).setTitle("Web alan adları").setView(box).setNegativeButton("Vazgeç",null).setPositiveButton("Kaydet",null).create()
-                dialog=d
-                d.setOnShowListener { d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                    val entries=f.text.toString().split(',', ' ', '\n').filter { it.isNotBlank() }
-                    val clean=entries.mapNotNull { Domains.normalize(it) }
-                    if(clean.size!=entries.size) toast("Geçerli kök alan adı girin.")
-                    else { store.setCustomDomains(pkg,clean.toSet()); d.dismiss(); panel() }
-                } }
-                d.show()
-            },7)
+            row.addView(toggle)
+            var changing=false
+            toggle.setOnCheckedChangeListener { _, block ->
+                if(changing) return@setOnCheckedChangeListener
+                val confirmed=policy.suspendPackage(pkg,block)
+                val current=policy.suspended(pkg)
+                if(confirmed && current==block) store.locked=if(block) store.locked+pkg else store.locked-pkg
+                else toast("Android kısıtlamayı doğrulamadı. Cihaz yönetimi durumunu kontrol edin.")
+                changing=true
+                toggle.isChecked=current==true
+                toggle.text=if(current==true) "Kısıtlı" else "Açık"
+                changing=false
+            }
+            add(row,5)
         }
-        add(button("Paneli kilitle",false) { authenticated=false; login() })
     }
-    @Deprecated("Legacy activity result")
-    override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?) {
-        super.onActivityResult(requestCode,resultCode,data)
-        if(requestCode==92 && resultCode==RESULT_OK && store.enabled) { store.webWanted=true; startWeb() }
+    private fun showRecoveryCode(code:String) {
+        dialog=AlertDialog.Builder(this).setTitle("Kişisel kurtarma kodu")
+            .setMessage(code+"\n\nBu kodu çevrimdışı ve güvenli bir yerde saklayın. Kod yalnızca bu ekranda gösterilir; kullanıldığında yenilenir.")
+            .setCancelable(false).setPositiveButton("Kaydettim",null).show()
     }
-    private fun startWeb() {
-        if(!store.enabled || !store.webWanted) return
-        if(runCatching { startForegroundService(Intent(this,WebGuardService::class.java)) }.isFailure) {
-            toast("Web filtresi başlatılamadı."); return
-        }
-        toast("Web filtresi başlatılıyor.")
-        handler.postDelayed({ if(!isFinishing && authenticated) panel() },700)
+    private fun recoverPasswords() {
+        val code=field("Kurtarma kodu")
+        val app=field("Yeni uygulama şifresi"); val app2=field("Uygulama şifresi (tekrar)")
+        val admin=field("Yeni yönetici şifresi"); val admin2=field("Yönetici şifresi (tekrar)")
+        val box=card().apply { listOf(code,app,app2,admin,admin2).forEach { addView(it) } }
+        val d=AlertDialog.Builder(this).setTitle("Şifre kurtarma").setView(box)
+            .setNegativeButton("Vazgeç",null).setPositiveButton("Sıfırla",null).create()
+        dialog=d
+        d.setOnShowListener { d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val a=app.text.toString(); val b=admin.text.toString()
+            if(a!=app2.text.toString() || b!=admin2.text.toString() || !store.valid(a) || !store.valid(b) || a==b) {
+                toast("Farklı ve eşleşen en az 6 karakterli şifreler girin."); return@setOnClickListener
+            }
+            val next=store.recover(code.text.toString(),a,b)
+            if(next==null) { code.text.clear(); failure("recovery") }
+            else { d.dismiss(); authenticated=false; login(); showRecoveryCode(next) }
+        } }
+        d.show()
     }
     private fun adminAuth() {
         val pin=field("Yönetici şifresi")
         val box=card().apply { addView(pin) }
         val a=AlertDialog.Builder(this).setTitle("Yönetici doğrulaması").setView(box)
-            .setNegativeButton("Vazgeç",null).setPositiveButton("Doğrula",null).create()
+            .setNegativeButton("Vazgeç",null).setNeutralButton("Kurtarma kodu") { _,_ ->
+                if(store.hasRecovery) recoverPasswords() else toast("Daha önce kurtarma kodu oluşturulmamış.")
+            }.setPositiveButton("Doğrula",null).create()
         dialog=a
         a.setOnShowListener {
             a.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
@@ -323,10 +290,10 @@ class MainActivity : Activity() {
         a.show()
     }
     private fun adminPanel() {
-        val actions=arrayOf("Uygulama şifresini değiştir","Yönetici / kaldırma şifresini değiştir","Güvenli kaldırma / yönetimi bırak")
+        val actions=arrayOf("Uygulama şifresini değiştir","Yönetici / kaldırma şifresini değiştir","Güvenli kaldırma / yönetimi bırak","Yeni kurtarma kodu oluştur")
         dialog=AlertDialog.Builder(this).setTitle("Gelişmiş yönetici ayarları")
             .setItems(actions) { _,which ->
-                when(which) { 0->change("app"); 1->change("admin"); 2->release() }
+                when(which) { 0->change("app"); 1->change("admin"); 2->release(); 3->store.newRecoveryCode()?.let { showRecoveryCode(it) } }
             }.setNegativeButton("Kapat",null).show()
     }
     private fun change(role: String) {
@@ -347,8 +314,7 @@ class MainActivity : Activity() {
             .setMessage("Tüm uygulama kilitleri kaldırılacak. Yönetilen cihazsa cihaz sahipliği sonlandırılacak. Ardından Android ayarlarından uygulamayı kaldırabilirsiniz.")
             .setNegativeButton("Vazgeç",null).setPositiveButton("Yönetimi bırak") { _,_ ->
                 if(policy.release(store.locked)) {
-                    stopService(Intent(this,WebGuardService::class.java))
-                    store.webWanted=false; store.enabled=false; store.locked=emptySet()
+                    store.locked=emptySet()
                     authenticated=false; login()
                     toast("Koruma kaldırıldı. Android ayarlarından uygulamayı kaldırabilirsiniz.")
                 } else toast("Yönetim kaldırılamadı. Cihaz politikası durumunu kontrol edin.")

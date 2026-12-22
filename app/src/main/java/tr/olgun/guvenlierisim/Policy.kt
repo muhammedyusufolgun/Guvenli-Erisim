@@ -8,7 +8,13 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.telecom.TelecomManager
 
-class ParentAdmin : DeviceAdminReceiver()
+class ParentAdmin : DeviceAdminReceiver() {
+    override fun onEnabled(context:Context,intent:Intent) {
+        super.onEnabled(context,intent)
+        val policy=Policy(context)
+        if(policy.owner) policy.protectRemoval()
+    }
+}
 
 internal class Policy(private val ctx: Context) {
     private val dpm = requireNotNull(ctx.getSystemService(DevicePolicyManager::class.java))
@@ -32,14 +38,23 @@ internal class Policy(private val ctx: Context) {
             ctx.getSystemService(TelecomManager::class.java)?.defaultDialerPackage?.let { add(it) }
         }
     }
+    fun suspended(pkg:String):Boolean? = if(!owner) null else runCatching {
+        dpm.isPackageSuspended(admin,pkg)
+    }.getOrNull()
     fun suspendPackage(pkg: String, block: Boolean): Boolean {
         if (!owner) return false
         if (block && pkg in excluded()) return false
-        return runCatching { dpm.setPackagesSuspended(admin, arrayOf(pkg), block).isEmpty() }.getOrDefault(false)
+        return runCatching {
+            val failed=dpm.setPackagesSuspended(admin, arrayOf(pkg), block)
+            failed.isEmpty() && dpm.isPackageSuspended(admin,pkg)==block
+        }.getOrDefault(false)
     }
+    fun removalProtected():Boolean = owner && runCatching {
+        dpm.isUninstallBlocked(admin,ctx.packageName)
+    }.getOrDefault(false)
     fun protectRemoval(): Boolean = owner && runCatching {
         dpm.setUninstallBlocked(admin, ctx.packageName, true)
-        true
+        removalProtected()
     }.getOrDefault(false)
     @Suppress("DEPRECATION")
     fun release(packages: Set<String>): Boolean {
@@ -54,6 +69,6 @@ internal class Policy(private val ctx: Context) {
             dpm.setUninstallBlocked(admin, ctx.packageName, false)
             dpm.clearDeviceOwnerApp(ctx.packageName)
             !owner
-        }.getOrDefault(false)
+        }.getOrDefault(false).also { ok -> if(!ok && owner) protectRemoval() }
     }
 }

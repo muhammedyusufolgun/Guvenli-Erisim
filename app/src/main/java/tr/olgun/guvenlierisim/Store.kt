@@ -10,19 +10,9 @@ import javax.crypto.spec.PBEKeySpec
 internal class Store(context: Context) {
     private val p = context.getSharedPreferences("parent_control", Context.MODE_PRIVATE)
     val ready get() = p.contains("app_hash") && p.contains("admin_hash")
-    var enabled: Boolean
-        get() = p.getBoolean("enabled", true)
-        set(value) { p.edit().putBoolean("enabled", value).commit() }
-    var webWanted:Boolean
-        get() = p.getBoolean("web_wanted",false)
-        set(value) { p.edit().putBoolean("web_wanted",value).apply() }
-    fun observe(listener: android.content.SharedPreferences.OnSharedPreferenceChangeListener) = p.registerOnSharedPreferenceChangeListener(listener)
-    fun unobserve(listener: android.content.SharedPreferences.OnSharedPreferenceChangeListener) = p.unregisterOnSharedPreferenceChangeListener(listener)
     var locked: Set<String>
         get() = p.getStringSet("locked", emptySet())?.toSet() ?: emptySet()
         set(value) { p.edit().putStringSet("locked", value.toSet()).commit() }
-    fun customDomains(pkg:String):Set<String> = p.getStringSet("domains:$pkg",emptySet())?.toSet() ?: emptySet()
-    fun setCustomDomains(pkg:String,domains:Set<String>) { p.edit().putStringSet("domains:$pkg",domains).apply() }
     private fun derive(password: String, salt: ByteArray): ByteArray {
         val spec = PBEKeySpec(password.toCharArray(), salt, 150_000, 256)
         return try { SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded }
@@ -41,6 +31,24 @@ internal class Store(context: Context) {
         val e = p.edit()
         save(e, "app", app); save(e, "admin", admin)
         return e.commit()
+    }
+    val hasRecovery get() = p.contains("recovery_hash")
+    fun newRecoveryCode(): String? {
+        val bytes=ByteArray(16).also { SecureRandom().nextBytes(it) }
+        val code=bytes.joinToString("") { "%02X".format(it.toInt() and 255) }
+        val e=p.edit()
+        save(e,"recovery",code)
+        return if(e.commit()) code.chunked(4).joinToString("-") else null
+    }
+    fun recover(code:String, app:String, admin:String):String? {
+        if(!valid(app) || !valid(admin) || app==admin) return null
+        val normalized=code.replace("-","").replace(" ","").uppercase(java.util.Locale.ROOT)
+        if(!verify("recovery",normalized)) return null
+        val bytes=ByteArray(16).also { SecureRandom().nextBytes(it) }
+        val next=bytes.joinToString("") { "%02X".format(it.toInt() and 255) }
+        val e=p.edit()
+        save(e,"app",app); save(e,"admin",admin); save(e,"recovery",next)
+        return if(e.commit()) next.chunked(4).joinToString("-") else null
     }
     private fun matches(role: String, password: String): Boolean {
         val salt = p.getString("${role}_salt", null) ?: return false
