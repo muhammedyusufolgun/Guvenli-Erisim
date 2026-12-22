@@ -1,0 +1,37 @@
+name: Verify v1.4 APK policy
+on:
+  push:
+    branches: [verify-v1.4]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  smoke-install:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Guvenli-Erisim
+          path: dist
+          run-id: 51026762969
+          github-token: ${{ github.token }}
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: default
+          disable-animations: true
+          script: |
+            adb shell wm size 1080x1920
+            adb shell wm density 320
+            adb install dist/Guvenli-Erisim.apk
+            adb shell dpm set-device-owner tr.olgun.guvenlierisim/.ParentAdmin
+            adb shell dpm list-owners
+            adb shell am start -W -n tr.olgun.guvenlierisim/.MainActivity
+            python3 scripts/emulator_smoke.py

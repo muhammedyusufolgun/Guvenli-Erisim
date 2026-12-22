@@ -1,7 +1,7 @@
 """Run only on the disposable CI emulator; test local application policy."""
 import re, subprocess, time, xml.etree.ElementTree as ET
 APP="tr.olgun.guvenlierisim"
-TARGETS=("com.android.calculator2","com.google.android.calculator","com.android.chrome","com.google.android.calendar","com.android.calendar")
+TARGETS=("com.android.calculator2","com.google.android.calculator","com.android.chrome","com.google.android.calendar","com.android.calendar","com.android.camera2","com.android.deskclock","com.android.gallery3d","com.android.contacts","com.android.browser")
 def adb(*args,check=True):
     return subprocess.run(["adb",*args],check=check,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT).stdout
 def shell(*args): return adb("shell",*args)
